@@ -3,14 +3,29 @@
 @using CustomerManagement.Models
 @using CustomerManagement.Services
 @inject CartService CartService
+@inject NavigationManager Navigation
 @implements IDisposable
 
 <div class="container py-4" dir="@Loc.Direction">
     <h3>@Loc.GetLocalized("سلة الشراء", "Shopping Cart", "Panier d'achat")</h3>
 
+    @if (purchaseCompleted)
+    {
+        <div class="alert alert-success mt-3">
+            @Loc.GetLocalized("تمت عملية الدفع والشراء عبر Stripe بنجاح!", "Payment and purchase completed via Stripe successfully!", "Paiement et achat effectués via Stripe avec succès !")
+        </div>
+    }
+
+    @if (paymentCanceled)
+    {
+        <div class="alert alert-warning mt-3">
+            @Loc.GetLocalized("تم إلغاء عملية الدفع.", "Payment was canceled.", "Le paiement a été annulé.")
+        </div>
+    }
+
     @if (cart == null || !cart.Items.Any())
     {
-        <div class="alert alert-info">
+        <div class="alert alert-info mt-3">
             @Loc.GetLocalized("السلة فارغة حالياً.", "Your cart is currently empty.", "Votre panier est actuellement vide.")
         </div>
     }
@@ -47,27 +62,42 @@
         <div class="@(Loc.Direction == "rtl" ? "text-start" : "text-end") mt-3">
             <h5>@Loc.GetLocalized("إجمالي الخصم:", "Total Discount:", "Remise totale :") $@cart.TotalDiscount.ToString("0.00")</h5>
             <h4>@Loc.GetLocalized("المجموع الكلي:", "Total Amount:", "Montant total :") $@cart.TotalAmount.ToString("0.00")</h4>
-            <button class="btn btn-success mt-2" @onclick="CompletePurchase">
-                @Loc.GetLocalized("إتمام عملية الشراء", "Complete Purchase", "Finaliser l'achat")
+            <button class="btn btn-success mt-2" disabled="@isProcessing" @onclick="ProceedToStripeCheckout">
+                @(isProcessing ? "..." : Loc.GetLocalized("إتمام عملية الشراء (Stripe)", "Checkout with Stripe", "Payer avec Stripe"))
             </button>
-        </div>
-    }
-
-    @if (purchaseCompleted)
-    {
-        <div class="alert alert-success mt-3">
-            @Loc.GetLocalized("تمت عملية الشراء بنجاح!", "Purchase completed successfully!", "Achat effectué avec succès !")
         </div>
     }
 </div>
 
 @code {
+    [SupplyParameterFromQuery]
+    public bool Success { get; set; }
+
+    [SupplyParameterFromQuery]
+    public bool Canceled { get; set; }
+
+    [SupplyParameterFromQuery]
+    public int CartId { get; set; }
+
     private CustomerManagement.Models.Cart? cart;
     private bool purchaseCompleted = false;
+    private bool paymentCanceled = false;
+    private bool isProcessing = false;
 
     protected override async Task OnInitializedAsync()
     {
         Loc.OnLanguageChanged += StateHasChanged;
+
+        if (Success && CartId > 0)
+        {
+            await CartService.CheckoutAsync(CartId);
+            purchaseCompleted = true;
+        }
+        else if (Canceled)
+        {
+            paymentCanceled = true;
+        }
+
         cart = await CartService.GetOrCreateCartAsync();
     }
 
@@ -77,13 +107,19 @@
         cart = await CartService.GetOrCreateCartAsync();
     }
 
-    private async Task CompletePurchase()
+    private async Task ProceedToStripeCheckout()
     {
-        if (cart != null)
+        if (cart == null || !cart.Items.Any()) return;
+
+        isProcessing = true;
+        try
         {
-            await CartService.CheckoutAsync(cart.Id);
-            purchaseCompleted = true;
-            cart = await CartService.GetOrCreateCartAsync();
+            var checkoutUrl = await CartService.CreateStripeCheckoutSessionAsync(cart, Navigation.BaseUri);
+            Navigation.NavigateTo(checkoutUrl, forceLoad: true);
+        }
+        finally
+        {
+            isProcessing = false;
         }
     }
 

@@ -1,6 +1,7 @@
 ﻿using CustomerManagement.Data;
 using CustomerManagement.Models;
 using Microsoft.EntityFrameworkCore;
+using Stripe.Checkout;
 
 namespace CustomerManagement.Services
 {
@@ -13,7 +14,7 @@ namespace CustomerManagement.Services
             _context = context;
         }
 
-        // جلب السلة النشطة (غير المكتملة) أو إنشاء سلة جديدة
+        // جلب السلة النشطة أو إنشاء سلة جديدة
         public async Task<Cart> GetOrCreateCartAsync(string? sessionId = "default-user")
         {
             var cart = await _context.Carts
@@ -67,7 +68,7 @@ namespace CustomerManagement.Services
             }
         }
 
-        // إتمام عملية الشراء (Checkout)
+        // إتمام عملية الشراء وتفريغ السلة
         public async Task CheckoutAsync(int cartId)
         {
             var cart = await _context.Carts.FindAsync(cartId);
@@ -77,6 +78,41 @@ namespace CustomerManagement.Services
                 cart.UpdatedOn = DateTime.UtcNow;
                 await _context.SaveChangesAsync();
             }
+        }
+
+        // إنشاء جلسة الدفع عبر Stripe Checkout
+        public async Task<string> CreateStripeCheckoutSessionAsync(Cart cart, string baseUrl)
+        {
+            var lineItems = new List<SessionLineItemOptions>();
+
+            foreach (var item in cart.Items)
+            {
+                lineItems.Add(new SessionLineItemOptions
+                {
+                    PriceData = new SessionLineItemPriceDataOptions
+                    {
+                        Currency = "usd",
+                        UnitAmount = (long)(item.FinalUnitPrice * 100),
+                        ProductData = new SessionLineItemPriceDataProductDataOptions
+                        {
+                            Name = item.Product?.NameEn ?? "Handmade Product"
+                        }
+                    },
+                    Quantity = item.Quantity
+                });
+            }
+
+            var options = new SessionCreateOptions
+            {
+                LineItems = lineItems,
+                Mode = "payment",
+                SuccessUrl = $"{baseUrl}cart?success=true&cartId={cart.Id}",
+                CancelUrl = $"{baseUrl}cart?canceled=true"
+            };
+
+            var service = new SessionService();
+            Session session = await service.CreateAsync(options);
+            return session.Url;
         }
     }
 }
